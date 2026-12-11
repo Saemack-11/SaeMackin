@@ -7,6 +7,7 @@
   let images=[];
   let transcriptCache='';
   let transcriptKey='';
+  let selection=0;
   let priorExchange='';
 
   const css=`
@@ -24,7 +25,18 @@
   function toast(message){if(typeof window.toast==='function')window.toast(message);else console.info(message);}
   function injectStyle(){if(document.getElementById('saeShotStyle'))return;const s=document.createElement('style');s.id='saeShotStyle';s.textContent=css;document.head.appendChild(s);}
   function status(message,kind=''){const el=document.getElementById('saeShotStatus');if(!el)return;el.textContent=message;el.className='saeShotStatus'+(kind?' '+kind:'');}
-  function fingerprint(){return images.map(x=>`${x.name}:${x.data.length}`).join('|')+'|'+(document.getElementById('saeMySide')?.value||'right')+'|'+(document.getElementById('saeShotNote')?.value||'').trim();}
+  function lockIntake(locked){
+    for(const el of document.querySelectorAll('#saeShotPanel input,#saeShotPanel select,#saeShotPanel textarea,#saeShotPanel button')){
+      if(el.id!=='saeNewExchange')el.disabled=locked;
+    }
+  }
+
+  function continueExchange(previous,current){
+    const before=previous.trim().split('\n'),after=current.trim().split('\n');
+    let overlap=Math.min(before.length,after.length);
+    while(overlap && !before.slice(-overlap).every((line,i)=>line.trim()===after[i].trim()))overlap--;
+    return [...before,...after.slice(overlap)].join('\n').trim().slice(-11000);
+  }
 
   function renderThumbs(){
     const box=document.getElementById('saeShotThumbs'),count=document.getElementById('saeShotCount');
@@ -34,7 +46,7 @@
       const tile=document.createElement('div');tile.className='saeShotThumb';
       tile.innerHTML=`<img alt="Screenshot ${index+1}"><b>${index+1}</b><button type="button" aria-label="Remove screenshot ${index+1}">×</button>`;
       tile.querySelector('img').src=item.data;
-      tile.querySelector('button').onclick=()=>{images.splice(index,1);transcriptCache='';transcriptKey='';renderThumbs();status(images.length?`${images.length} screenshot${images.length===1?'':'s'} ready. They will be read in numbered order.`:'No screenshots attached. You can still paste or type the conversation.',images.length?'ready':'');};
+      tile.querySelector('button').onclick=()=>{selection++;images.splice(index,1);transcriptCache='';transcriptKey='';renderThumbs();status(images.length?`${images.length} screenshot${images.length===1?'':'s'} ready. They will be read in numbered order.`:'No screenshots attached. You can still paste or type the conversation.',images.length?'ready':'');};
       box.appendChild(tile);
     });
     if(count)count.textContent=`${images.length}/${MAX_IMAGES} attached`;
@@ -58,17 +70,22 @@
   async function addFiles(list){
     const incoming=[...list];
     if(!incoming.length)return;
+    const version=selection;
+    lockIntake(true);
+    const analyze=document.getElementById('analyzeBtn');analyze.disabled=true;
     const room=MAX_IMAGES-images.length;
-    if(room<=0){toast(`Maximum ${MAX_IMAGES} screenshots`);return;}
+    if(room<=0){lockIntake(false);analyze.disabled=false;toast(`Maximum ${MAX_IMAGES} screenshots`);return;}
     status('Preparing screenshots…','busy');
     for(const file of incoming.slice(0,room)){
-      try{images.push({name:String(file.name||`screenshot-${images.length+1}`).slice(0,100),data:await compress(file)});}catch(error){toast(error.message||'Could not prepare screenshot');}
+      try{const data=await compress(file);if(version!==selection||images.length>=MAX_IMAGES)return;images.push({name:String(file.name||`screenshot-${images.length+1}`).slice(0,100),data});}catch(error){toast(error.message||'Could not prepare screenshot');}
     }
+    if(version!==selection)return;
+    selection++;lockIntake(false);analyze.disabled=false;
     transcriptCache='';transcriptKey='';renderThumbs();status(images.length?`${images.length} screenshot${images.length===1?'':'s'} ready. They will be read in numbered order.`:'No readable screenshots were added.',images.length?'ready':'');
   }
 
-  async function readScreenshots(){
-    const key=fingerprint();
+  async function readScreenshots(version){
+    const key=version;
     if(transcriptCache&&transcriptKey===key)return transcriptCache;
     status('SHIN is reading the exchange in order…','busy');
     const response=await fetch('/api/read-screenshots',{
@@ -80,9 +97,11 @@
       })
     });
     const data=await response.json().catch(()=>({}));
+    if(version!==selection)throw new Error("Screenshot selection changed. Try again.");
     if(!response.ok)throw new Error(data.error||'SHIN could not read those screenshots.');
-    transcriptCache=String(data.transcript||'').trim();transcriptKey=key;
-    if(!transcriptCache)throw new Error('SHIN could not find readable conversation text in those screenshots.');
+    transcriptCache=String(data.transcript||'').trim();
+    if(!data.message_count||!transcriptCache.replace(/\[unclear\]|^(?:ME|THEM|UNKNOWN):|[\s\p{P}]/gimu,''))throw new Error('SHIN could not find readable conversation text in those screenshots.');
+    transcriptKey=key;
     status(`Read ${data.meta?.screenshot_count||images.length} screenshot${images.length===1?'':'s'} · ${data.message_count||0} visible message${data.message_count===1?'':'s'}. ${data.confidence_note||''}`,'ready');
     return transcriptCache;
   }
@@ -92,7 +111,7 @@
     const message=document.getElementById('message');if(!message)return;
     const panel=document.createElement('div');panel.id='saeShotPanel';panel.className='saeShotPanel';
     panel.innerHTML=`
-      <div class="saeShotHead"><div><strong>📸 Add the conversation</strong><span>Upload up to 4 screenshots in order. Choose your message side; speaker labels are assigned automatically.</span></div><span class="saeShotBadge">V4.1</span></div>
+      <div class="saeShotHead"><div><strong>📸 Add the conversation</strong><span>Upload up to 4 screenshots in order. Choose your message side; speaker labels are assigned automatically.</span></div><span class="saeShotBadge">V4.3</span></div>
       <div class="saeShotGrid">
         <label>My messages are on<select id="saeMySide"><option value="right">Right</option><option value="left">Left</option></select></label>
         <label>Optional context<textarea id="saeShotNote" maxlength="500" placeholder="What sparked this, or what direction should the response take?"></textarea></label>
@@ -104,12 +123,21 @@
       <div id="saeShotStatus" class="saeShotStatus">No screenshots attached. You can still paste or type the conversation.</div>`;
     message.insertAdjacentElement('afterend',panel);
     document.getElementById('saeShotInput').addEventListener('change',e=>{addFiles(e.target.files);e.target.value='';});
-    document.getElementById('saeShotClear').onclick=()=>{images=[];transcriptCache='';transcriptKey='';renderThumbs();status('Screenshots cleared.');};
+    document.getElementById('saeShotClear').onclick=()=>{selection++;images=[];transcriptCache='';transcriptKey='';renderThumbs();status('Screenshots cleared.');};
     priorExchange=sessionStorage.getItem('sm_exchange_transcript')||'';
-    document.getElementById('saeNewExchange').onclick=()=>{priorExchange='';sessionStorage.removeItem('sm_exchange_transcript');status('New exchange started.');toast('Conversation context cleared');};
+    const analyze=document.getElementById('analyzeBtn'),idleLabel=analyze.innerHTML;
+    document.getElementById('saeNewExchange').onclick=()=>{
+      lockIntake(false);document.getElementById('saeShotClear').click();
+      document.getElementById('saeShotNote').value='';
+      document.getElementById('saeRemixDraft').value='';
+      document.getElementById('saeMySide').value='right';
+      document.querySelector('[data-shot-action="reply"]').click();
+      window.resetScreenshotExchange();
+      analyze.disabled=false;analyze.innerHTML=idleLabel;
+      priorExchange='';sessionStorage.removeItem('sm_exchange_transcript');status('New exchange started.');toast('Conversation context cleared');};
     document.querySelectorAll('[data-shot-action]').forEach(button=>button.onclick=()=>{screenshotAction=button.dataset.shotAction;document.querySelectorAll('[data-shot-action]').forEach(item=>item.classList.toggle('active',item===button));document.getElementById('saeRemixDraft').classList.toggle('hidden',screenshotAction!=='remix');});
-    document.getElementById('saeMySide').onchange=()=>{transcriptCache='';transcriptKey='';};
-    document.getElementById('saeShotNote').oninput=()=>{transcriptCache='';transcriptKey='';};
+    document.getElementById('saeMySide').onchange=()=>{selection++;transcriptCache='';transcriptKey='';};
+    document.getElementById('saeShotNote').oninput=()=>{selection++;transcriptCache='';transcriptKey='';};
   }
 
   function wrapAnalyze(){
@@ -120,24 +148,26 @@
     button.dataset.saeShotsWrapped='1';
     button.onclick=async function(event){
       if(!images.length)return original.call(this,event);
+      const version=selection;
       const typed=message.value.trim();
       const buttonHTML=button.innerHTML;
       try{
-        button.disabled=true;button.innerHTML='SHIN is reading screenshots <span class="thinkingDots">•••</span>';
-        const transcript=await readScreenshots();
+        lockIntake(true);button.disabled=true;button.innerHTML='SHIN is reading screenshots <span class="thinkingDots">•••</span>';
+        const transcript=await readScreenshots(version);
         const note=(document.getElementById('saeShotNote')?.value||'').trim();
-        if(typed){document.getElementById('replyContext').value=[document.getElementById('replyContext').value.trim(),typed].filter(Boolean).join('\n\n').slice(0,2000);message.value='';}
-        if(note){document.getElementById('replyContext').value=[document.getElementById('replyContext').value.trim(),note].filter(Boolean).join('\n\n').slice(0,2000);}
+        if(version!==selection)return;
         button.disabled=false;button.innerHTML=buttonHTML;
-        const combined=(priorExchange?`${priorExchange}\n\nFOLLOW-UP SCREENSHOT:\n${transcript}`:transcript).slice(-11000);
+        const combined=continueExchange(priorExchange,transcript);
+        const completed=await window.generateScreenshotExchange(combined,screenshotAction,[typed,note].filter(Boolean).join('\n\n'),document.getElementById('saeRemixDraft').value.trim());
+        if(!completed||version!==selection)return;
         priorExchange=combined;sessionStorage.setItem('sm_exchange_transcript',combined);
-        await window.generateScreenshotExchange(combined,screenshotAction,(document.getElementById('saeShotNote')?.value||'').trim(),(document.getElementById('saeRemixDraft')?.value||'').trim());
         images=[];transcriptCache='';transcriptKey='';renderThumbs();status('Exchange saved. Add the next screenshots when the conversation continues.','ready');
       }catch(error){
-        console.warn('Screenshot reading failed',error);toast(error.message||'Could not read screenshots');status(error.message||'Could not read screenshots');
+        if(version!==selection)return;
+        console.warn('Screenshot reading failed',error);toast(error.message||'Could not read screenshots');status((error.message||'Could not read screenshots')+' Retry, or clear images and paste the exchange.');
       }finally{
-        message.value=typed;
-        button.disabled=false;
+        if(version!==selection)return;
+        lockIntake(false);button.disabled=false;
         if(button.innerHTML.includes('SHIN is reading screenshots'))button.innerHTML=buttonHTML;
       }
     };

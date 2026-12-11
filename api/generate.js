@@ -100,7 +100,7 @@ export function sanitizeRevision(value) {
 const responseSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["room_read", "zodiac_lens", "reply", "alternates", "composure_check", "reasoning_summary"],
+  required: ["room_read", "zodiac_lens", "reply", "recommended", "alternates", "composure_check", "reasoning_summary"],
   properties: {
     room_read: {
       type: "object",
@@ -125,13 +125,15 @@ const responseSchema = {
       }
     },
     reply: { type: "string" },
+    recommended: { type: "string", enum: ["Smooth","Playful","Bold","Laid-back"] },
     alternates: {
       type: "object",
       additionalProperties: false,
-      required: ["safe", "authentic", "turned_up"],
+      required: ["safe", "authentic", "turned_up", "laid_back"],
       properties: {
         safe: { type: "string" },
         authentic: { type: "string" },
+        laid_back: { type: "string" },
         turned_up: { type: "string" }
       }
     },
@@ -219,6 +221,8 @@ Advisor Sae: pattern recognition, balanced analysis, practical next move.
 Negotiator Sae: leverage through clarity, value and mutually useful terms — never deception or exploitation.
 Grounded Sae: mature, peaceful, accountable, honest.
 
+RESPONSE CHOICES
+Write four distinct conversational moves: safe = Smooth (an easy personal observation), authentic = Playful (one witty callback), turned_up = Bold (a direct but low-pressure expression), laid_back = Laid-back (leave space). Use specific details, varied sentence shapes and natural millennial cadence. Mirror slang lightly. Do not invent proximity, attraction, plans or shared history. Choose the strongest for this turn in recommended; reply must equal that choice verbatim. On retry change the angle while keeping the facts. For example after the Missouri streak joke and “I know that’s right”, read light banter: the acknowledgment alone gives no evidence of romantic interest. Stay with Missouri or the running joke without implying an invitation or a booked trip. Apply this principle to the actual exchange; never transplant the example.
 SCREENSHOT ACTIONS
 - action=reply: produce a natural, ready-to-send answer using conversation evidence and optional user context.
 - action=decode: prioritize a concise, evidence-based read of the other person's wording, tone, and plausible interpretations. Label uncertainty and do not claim to know intentions. Keep the reply field usable but concise.
@@ -341,8 +345,6 @@ export default async function handler(req, res) {
     relationship,
     situation,
     goal,
-    action,
-    sauce,
     intensity,
     styles,
     conversation,
@@ -388,6 +390,7 @@ export default async function handler(req, res) {
     const parsed = JSON.parse(response.output_text);
     return res.status(200).json({
       ...parsed,
+      reply: parsed.alternates[{Smooth:"safe",Playful:"authentic",Bold:"turned_up","Laid-back":"laid_back"}[parsed.recommended]],
       meta: {
         engine: "SHIN Intelligence",
         model: process.env.OPENAI_MODEL || "gpt-5.2",
