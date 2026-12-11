@@ -57,10 +57,10 @@ test("the PWA cache points at existing versioned response-control assets", async
     readFile(new URL("../sw.js", import.meta.url), "utf8")
   ]);
 
-  assert.match(html, /styles\.css\?v=47/);
-  assert.match(html, /app\.js\?v=50/);
-  assert.match(worker, /styles\.css\?v=47/);
-  assert.match(worker, /app\.js\?v=50/);
+  assert.match(html, /styles\.css\?v=48/);
+  assert.match(html, /app\.js\?v=51/);
+  assert.match(worker, /styles\.css\?v=48/);
+  assert.match(worker, /app\.js\?v=51/);
   assert.doesNotMatch(worker, /sae-reference\.jpg/);
 });
 

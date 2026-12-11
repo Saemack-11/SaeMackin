@@ -127,6 +127,7 @@ function renderPersonas(){
 }
 function renderMode(){
   const p=PERSONAS.find(x=>x.name===store.persona)||PERSONAS.at(-1);
+  $('#personaChoiceValue').textContent=p.name;
   $('#modeIcon').textContent=p.icon; $('#modeName').textContent=p.name; $('#modeDesc').textContent=p.desc;
   $('#meter').style.height=`${20+(+$('#intensity').value*14)}%`;
 }
@@ -161,6 +162,7 @@ $('#intensity').value=savedIntensity;$('#intensityText').textContent=LEVELS[save
 $('#intensity').oninput=e=>{localStorage.sm_intensity=e.target.value;$('#intensityText').textContent=LEVELS[e.target.value-1];renderMode();};
 
 function renderZodiac(){
+  $('#zodiacChoiceValue').textContent=store.zodiacEnabled?store.targetSign:'Off';
   const toggle=$('#zodiacToggle'),controls=$('#zodiacControls');
   toggle.classList.toggle('on',store.zodiacEnabled);toggle.setAttribute('aria-checked',String(store.zodiacEnabled));controls.classList.toggle('hidden',!store.zodiacEnabled);
   $('#targetSign').value=store.targetSign;

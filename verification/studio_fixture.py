@@ -67,7 +67,7 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SilentServer, directory=R
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or shutil.which("chromium"), args=["--no-sandbox"])
-    page = browser.new_page(service_workers="block")
+    page = browser.new_page(service_workers="block", viewport={"width":402,"height":874}, is_mobile=True, has_touch=True)
     errors, requests, pending = [], [], []
     mode = "ok"
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -98,15 +98,41 @@ with sync_playwright() as pw:
         expect(page.locator("#saeShotStatus")).to_contain_text("ready")
         page.click("#analyzeBtn")
 
-    page.click(".advancedStudio summary")
+    def check_layout():
+        assert page.evaluate("document.documentElement.scrollWidth === 402")
+        assert not page.locator(".advancedStudio").evaluate("el => el.open")
+        for selector in ("#personaChoice", "#zodiacChoice"):
+            expect(page.locator(selector+" > summary")).to_be_visible()
+            assert page.locator(selector).evaluate("el => !!(document.querySelector('#saeShotPanel').compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)")
+
+    check_layout()
+    expect(page.locator("#personaChoiceValue")).to_have_text("Grounded Sae")
+    expect(page.locator("#zodiacChoiceValue")).to_have_text("Off")
+    page.click(".advancedStudio > summary")
     page.click("#firstInteractionMode")
+    page.click(".advancedStudio > summary")
+    page.click("#personaChoice > summary")
+    page.locator("#personas button").filter(has_text="Comedian Sae").click()
+    check_layout()
+    page.click("#personaChoice > summary")
+    page.click("#zodiacChoice > summary")
     page.click("#zodiacToggle")
     page.select_option("#targetSign","Libra")
-    page.click(".advancedStudio summary")
+    check_layout()
+    page.reload()
+    page.click('[data-go="studio"]')
+    check_layout()
+    expect(page.locator("#personaChoiceValue")).to_have_text("Comedian Sae")
+    expect(page.locator("#zodiacChoiceValue")).to_have_text("Libra")
+    if os.getenv("STUDIO_SCREENSHOT"):
+        page.locator("#personaChoice").evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+        page.screenshot(path=os.environ["STUDIO_SCREENSHOT"])
     page.fill("#saeShotNote", "Keep it easy")
     upload([("right", BASE), ("left", ACK)])
     expect(page.locator("#replyText")).to_have_text(RESULT["reply"])
     assert requests[-1]["user_context"] == "Keep it easy"
+    assert requests[-1]["persona"] == "Comedian Sae"
+    assert requests[-1]["zodiac"]["enabled"]
     assert requests[-1]["first_interaction"]["enabled"]
     assert requests[-1]["zodiac"]["target_sign"] == "Libra"
     page.click("#speakReply")
