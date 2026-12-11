@@ -148,9 +148,14 @@ with sync_playwright() as pw:
     for label, value in zip(("Smooth","Playful","Bold","Laid-back"), OPTIONS.values()):
         page.get_by_role("button", name=label, exact=True).click()
         expect(page.locator("#alternateText")).to_have_text(value)
+    page.click("#emojiToggle")
+    page.get_by_role("button", name="Add 🫡", exact=True).click()
+    edited = RESULT["reply"] + " 🫡"
+    expect(page.locator("#replyText")).to_have_text(edited)
     page.click('[data-tweak="retry"]')
     expect(page.locator("#tweakStatus")).to_contain_text("applied")
     assert requests[-1]["revision"]["mode"] == "retry"
+    assert requests[-1]["revision"]["current_reply"] == edited
     page.click("#backToStudio")
     upload([("left", ACK), ("right", "Fair enough")])
     expect(page.locator("#backToStudio")).to_be_visible()
