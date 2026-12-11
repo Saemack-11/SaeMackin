@@ -66,6 +66,19 @@ function sanitizeZodiac(value) {
   };
 }
 
+export function sanitizeAction(value) {
+  const action = sanitizeString(value, 20).toLowerCase();
+  return ["reply", "decode", "remix"].includes(action) ? action : "reply";
+}
+
+export function sanitizeSauce(value) {
+  const source = value && typeof value === "object" ? value : {};
+  return Object.fromEntries(["sauce", "humor", "flirt", "depth"].map((key) => {
+    const number = Number(source[key]);
+    return [key, Number.isFinite(number) ? Math.max(0, Math.min(10, number)) : 0];
+  }));
+}
+
 export function sanitizeRevision(value) {
   if (!value || typeof value !== "object") {
     return { requested: false, mode: "", instruction: "", current_reply: "" };
@@ -87,7 +100,7 @@ export function sanitizeRevision(value) {
 const responseSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["room_read", "zodiac_lens", "reply", "alternates", "composure_check", "reasoning_summary"],
+  required: ["room_read", "zodiac_lens", "reply", "recommended", "alternates", "composure_check", "reasoning_summary"],
   properties: {
     room_read: {
       type: "object",
@@ -112,13 +125,15 @@ const responseSchema = {
       }
     },
     reply: { type: "string" },
+    recommended: { type: "string", enum: ["Smooth","Playful","Bold","Laid-back"] },
     alternates: {
       type: "object",
       additionalProperties: false,
-      required: ["safe", "authentic", "turned_up"],
+      required: ["safe", "authentic", "turned_up", "laid_back"],
       properties: {
         safe: { type: "string" },
         authentic: { type: "string" },
+        laid_back: { type: "string" },
         turned_up: { type: "string" }
       }
     },
@@ -205,6 +220,15 @@ Comedian Sae: observational humor, timing, recovery, playful comeback.
 Advisor Sae: pattern recognition, balanced analysis, practical next move.
 Negotiator Sae: leverage through clarity, value and mutually useful terms — never deception or exploitation.
 Grounded Sae: mature, peaceful, accountable, honest.
+
+RESPONSE CHOICES
+Write four distinct conversational moves: safe = Smooth (an easy personal observation), authentic = Playful (one witty callback), turned_up = Bold (a direct but low-pressure expression), laid_back = Laid-back (leave space). Use specific details, varied sentence shapes and natural millennial cadence. Mirror slang lightly. Do not invent proximity, attraction, plans or shared history. Choose the strongest for this turn in recommended; reply must equal that choice verbatim. On retry change the angle while keeping the facts. For example after the Missouri streak joke and “I know that’s right”, read light banter: the acknowledgment alone gives no evidence of romantic interest. Stay with Missouri or the running joke without implying an invitation or a booked trip. Apply this principle to the actual exchange; never transplant the example.
+For Smooth, Playful, Bold and Laid-back, including Remix, tweaks and instant retry, treat emoji as optional expression. Honor Sae’s explicit emoji preferences. Use one where it gives slang, a tease or a callback its intended tone; use two only when both earn their place. Let each choice stand on its own without recycling a signature emoji or adding one just to distinguish a retry. Default to plain text for serious, professional, grief, legal, logistical or ambiguous exchanges. Never treat an emoji as evidence of interest or consent, or use sexual emoji or pressure that the exchange does not invite. Preserve emoji exactly in quoted conversation evidence; style only the drafted words.
+SCREENSHOT ACTIONS
+- action=reply: produce a natural, ready-to-send answer using conversation evidence and optional user context.
+- action=decode: prioritize a concise, evidence-based read of the other person's wording, tone, and plausible interpretations. Label uncertainty and do not claim to know intentions. Keep the reply field usable but concise.
+- action=remix: treat the supplied current draft or wording as the source to rewrite. Preserve its meaning and facts while improving personality and cadence. If no draft is supplied, remix the most recent ME (SAE) message in the transcript; never invent missing words.
+- Use sauce values (0–10) as active style controls: sauce changes confidence and smooth cadence; humor changes wit and playful timing; flirt changes warmth/chemistry only where supported; depth changes emotional specificity. A zero means minimize that trait, not produce an unnatural opposite.
 
 CONTROL PRIORITY — APPLY TO THE ACTUAL MESSAGE
 The structured input fields are active instructions, not decorative metadata:
@@ -301,6 +325,8 @@ export default async function handler(req, res) {
   const intensity = Math.max(1, Math.min(5, Number(body.intensity) || 3));
   const zodiac = sanitizeZodiac(body.zodiac);
   const revision = sanitizeRevision(body.revision);
+  const action = sanitizeAction(body.action);
+  const sauce = sanitizeSauce(body.sauce);
   const firstInteractionEnabled = Boolean(body.first_interaction?.enabled);
   const allowedInteractionEnergies = new Set(["auto","sweet","playful","hard-to-impress","edgy","independent","direct"]);
   const requestedInteractionEnergy = sanitizeString(body.first_interaction?.energy, 30);
@@ -314,6 +340,8 @@ export default async function handler(req, res) {
   }
 
   const input = {
+    action,
+    sauce,
     persona,
     relationship,
     situation,
@@ -363,6 +391,7 @@ export default async function handler(req, res) {
     const parsed = JSON.parse(response.output_text);
     return res.status(200).json({
       ...parsed,
+      reply: parsed.alternates[{Smooth:"safe",Playful:"authentic",Bold:"turned_up","Laid-back":"laid_back"}[parsed.recommended]],
       meta: {
         engine: "SHIN Intelligence",
         model: process.env.OPENAI_MODEL || "gpt-5.2",

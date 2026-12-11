@@ -89,6 +89,7 @@ const store={
   zodiacEnabled:localStorage.sm_zodiac_enabled==='true',
   targetSign:localStorage.sm_target_sign||'Gemini',
   interactionEnergy:localStorage.sm_interaction_energy||'auto',
+  action:'reply',
   last:null
 };
 
@@ -126,6 +127,7 @@ function renderPersonas(){
 }
 function renderMode(){
   const p=PERSONAS.find(x=>x.name===store.persona)||PERSONAS.at(-1);
+  $('#personaChoiceValue').textContent=p.name;
   $('#modeIcon').textContent=p.icon; $('#modeName').textContent=p.name; $('#modeDesc').textContent=p.desc;
   $('#meter').style.height=`${20+(+$('#intensity').value*14)}%`;
 }
@@ -160,6 +162,7 @@ $('#intensity').value=savedIntensity;$('#intensityText').textContent=LEVELS[save
 $('#intensity').oninput=e=>{localStorage.sm_intensity=e.target.value;$('#intensityText').textContent=LEVELS[e.target.value-1];renderMode();};
 
 function renderZodiac(){
+  $('#zodiacChoiceValue').textContent=store.zodiacEnabled?store.targetSign:'Off';
   const toggle=$('#zodiacToggle'),controls=$('#zodiacControls');
   toggle.classList.toggle('on',store.zodiacEnabled);toggle.setAttribute('aria-checked',String(store.zodiacEnabled));controls.classList.toggle('hidden',!store.zodiacEnabled);
   $('#targetSign').value=store.targetSign;
@@ -365,7 +368,7 @@ function localRefinementFallback(text,revision){
 }
 
 function applyResult(data,text,{kind='generation',tweakLabel=''}={}){
-  const alts={safe:data.alternates.safe,authentic:data.alternates.authentic,turned:data.alternates.turned_up};
+  const alts={safe:data.alternates.safe,authentic:data.alternates.authentic,turned:data.alternates.turned_up,laid:data.alternates.laid_back};
   const tone=[data.room_read.their_energy,data.room_read.what_it_may_mean,data.room_read.best_move];
   store.last={
     reply:data.reply,alts,tone,persona:store.persona,goal:$('#goal').value,relationship:$('#relationship').value,situation:$('#situation').value,
@@ -375,7 +378,8 @@ function applyResult(data,text,{kind='generation',tweakLabel=''}={}){
   store.generations++;store.usage[store.persona]=(store.usage[store.persona]||0)+1;
   if(store.zodiacEnabled)store.signUsage[store.targetSign]=(store.signUsage[store.targetSign]||0)+1;
   localStorage.sm_generations=store.generations;localStorage.sm_usage=JSON.stringify(store.usage);localStorage.sm_sign_usage=JSON.stringify(store.signUsage);
-  $('#resultTitle').textContent=`${store.persona} ${kind==='tweak'?'tweak':'response'} ready`;
+  $('#resultTitle').textContent=store.action==='decode'?'Conversation decode':store.action==='remix'?'Remix ready':`${store.persona} ${kind==='tweak'?'tweak':'response'} ready`;
+  $('#sauceMixer').classList.remove('hidden');
   $('#replyText').textContent=data.reply;
   $('#roomRead').innerHTML=[
     ['Their energy',data.room_read.their_energy],
@@ -392,6 +396,8 @@ function applyResult(data,text,{kind='generation',tweakLabel=''}={}){
     $('#zodiacResultTitle').textContent=zl.framing||`Scorpio × ${store.targetSign}`;
     $('#zodiacResult').innerHTML=[['Useful lens',zl.useful_tendency],['Reality check',zl.caution]].map(x=>`<div class="readRow"><strong>${escapeHTML(x[0])}</strong><span>${escapeHTML(x[1]||'')}</span></div>`).join('');
   }
+  $('[data-alt="laid"]').hidden=!alts.laid;
+  $('#recommendation').textContent=data.recommended?'Strongest choice · '+data.recommended:'Offline suggestions';
   $('#alternateText').textContent=alts.safe;
   $$('.altTabs button').forEach((x,i)=>x.classList.toggle('active',i===0));
   $('#tweakStatus').textContent=tweakLabel?`${tweakLabel} applied. Keep tweaking or send it.`:'';
@@ -399,8 +405,13 @@ function applyResult(data,text,{kind='generation',tweakLabel=''}={}){
   toast(data.meta?.engine==='Local Sae fallback'?'Offline fallback used':kind==='tweak'?`${tweakLabel} applied`:'SHIN Intelligence complete');
 }
 
+let exchangeVersion=0;
+let screenshotContext="";
 function generationPayload(text,revision){
+  const sauce=Object.fromEntries($$('[data-sauce]').map(input=>[input.dataset.sauce,+input.value]));
   return{
+    action:store.action,
+    sauce,
     persona:store.persona,
     relationship:$('#relationship').value,
     situation:$('#situation').value,
@@ -408,7 +419,7 @@ function generationPayload(text,revision){
     intensity:+$('#intensity').value,
     styles:[...store.styles],
     conversation:text,
-    user_context:$('#replyContext').value.trim().slice(0,2000),
+    user_context:[$('#replyContext').value.trim(), screenshotContext].filter(Boolean).join('\n\n').slice(0,2000),
     zodiac:{enabled:store.zodiacEnabled,self_sign:'Scorpio',target_sign:store.zodiacEnabled?store.targetSign:''},
     first_interaction:{enabled:store.styles.has(FIRST_INTERACTION_STYLE),energy:store.styles.has(FIRST_INTERACTION_STYLE)?store.interactionEnergy:'auto'},
     preference_profile:getPreferenceProfile(),
@@ -466,16 +477,34 @@ async function confirmAndGenerate(){
   $('#speakerReview').classList.add('hidden');
   await generateConfirmed(text);
 }
-async function generateConfirmed(text){
+window.generateScreenshotExchange=async function(text,action,context='',draft=''){
+  store.action=['reply','decode','remix'].includes(action)?action:'reply';
+  screenshotContext=context;
+  if(action==='remix'&&draft)text+=`\n\nSAE DRAFT TO REMIX (preserve meaning):\n${draft}`;
+  return generateConfirmed(text,true);
+};
+window.resetScreenshotExchange=function(){
+  exchangeVersion++;
+  store.last=null;store.action='reply';screenshotContext='';
+  for(const id of ['message','replyContext','tweakInput'])$('#'+id).value='';
+  for(const id of ['replyText','alternateText','roomRead','zodiacResult','tweakStatus','resultTitle','recommendation'])$('#'+id).textContent='';
+  $('#sauceMixer').classList.add('hidden');
+  show('studio');
+};
+async function generateConfirmed(text,fromScreenshots=false){
+  const version=++exchangeVersion;
   const button=$('#analyzeBtn'),original=button.innerHTML;
-  button.disabled=true;button.innerHTML='SHIN is reading the room <span class="thinkingDots">•••</span>';
+  button.disabled=true;button.innerHTML='SHIN is reading the room…';
   try{
     const data=await requestGeneration(text);
+    if(version!==exchangeVersion)return false;
     applyResult(data,text);
+    return true;
   }catch(error){
-    console.warn('SHIN API unavailable; using local fallback.',error);
+    if(version!==exchangeVersion)return false;
+    if(fromScreenshots)throw error;
     applyResult(localFallback(text),text);toast(error.message||'Local fallback used');
-  }finally{button.disabled=false;button.innerHTML=original;}
+  }finally{if(version===exchangeVersion){button.disabled=false;button.innerHTML=original;}}
 }
 
 let activeUtterance=null;
@@ -532,17 +561,20 @@ function deviceSpeech(text){
 async function readReplyAloud(){
   if(activeUtterance||activeAudio){stopSpeech();toast('Read aloud stopped');return;}
   const text=$('#replyText').textContent.trim();if(!text){toast('Generate a reply first');return;}
+  const version=exchangeVersion;
   stopSpeech();setSpeechButton(false,true);
   try{
     const response=await fetch('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,vibe:$('#voiceVibe')?.value||'warm'})});
     if(!response.ok)throw new Error('AI voice unavailable');
     const blob=await response.blob();if(!blob.type.startsWith('audio/'))throw new Error('Invalid audio response');
+    if(version!==exchangeVersion)return;
     activeAudioUrl=URL.createObjectURL(blob);activeAudio=new Audio(activeAudioUrl);
     activeAudio.playbackRate=Number($('#voiceRate')?.value||1);
     activeAudio.onended=()=>stopSpeech();
     activeAudio.onerror=()=>{stopSpeech();toast('AI voice playback failed — using device voice');deviceSpeech(text);};
     setSpeechButton(true);await activeAudio.play();
   }catch(error){
+    if(version!==exchangeVersion)return;
     console.warn('AI voice unavailable; using device voice.',error);
     setSpeechButton(false);toast('Using device voice fallback');deviceSpeech(text);
   }
@@ -556,26 +588,34 @@ function setTweakLoading(loading,label=''){
 
 async function refineReply(mode,instruction,label){
   if(!store.last){toast('Generate a reply first');return;}
+  const version=exchangeVersion;
   const currentReply=$('#replyText').textContent.trim();
   if(!currentReply){toast('There is no reply to tweak yet');return;}
   const revision={mode,instruction,current_reply:currentReply};
   stopSpeech();setTweakLoading(true,label);
   try{
     const data=await requestGeneration(store.last.source,revision);
+    if(version!==exchangeVersion)return;
     applyResult(data,store.last.source,{kind:'tweak',tweakLabel:label});
   }catch(error){
+    if(version!==exchangeVersion)return;
+    if(store.last.analysis.recommended){toast(error.message||'Retry unavailable');return;}
     console.warn('SHIN tweak unavailable; using local fallback.',error);
     applyResult(localRefinementFallback(store.last.source,revision),store.last.source,{kind:'tweak',tweakLabel:label});
     toast(error.message||'Closest offline tweak used');
   }finally{setTweakLoading(false);}
 }
 
-$('#analyzeBtn').onclick=()=>{const raw=$('#message').value.trim();if(!raw){toast('Paste their message first');$('#message').focus();return;}generateConfirmed('THEIR MESSAGE:\n'+raw);};
+$('#analyzeBtn').onclick=()=>{const raw=$('#message').value.trim();if(!raw){toast('Paste their message first');$('#message').focus();return;}screenshotContext='';store.action='reply';generateConfirmed('THEIR MESSAGE:\n'+raw);};
 $('#confirmSpeakers').onclick=confirmAndGenerate;
 $('#cancelSpeakerReview').onclick=()=>$('#speakerReview').classList.add('hidden');
 $('#addSpeakerTurn').onclick=()=>{speakerReview.push({id:speakerReview.length+1,speaker:'unknown',text:''});renderSpeakerReview();};
 $('#pasteBtn').onclick=async()=>{try{$('#message').value=await navigator.clipboard.readText();$('#speakerReview').classList.add('hidden');toast('Pasted');}catch{toast('Press and hold inside the box to paste');}};
-$('#copyReply').onclick=async()=>{await navigator.clipboard.writeText($('#replyText').textContent);toast('Reply copied');};
+$('#copyReply').onclick=async()=>{try{await navigator.clipboard.writeText($('#replyText').textContent);toast('Reply copied');}catch{toast('Copy is unavailable here');}};
+$('#remixCurrent').onclick=()=>{store.action='remix';refineReply('custom','Remix this current draft with more personality, natural cadence, and Sae voice while preserving its meaning, facts, intent, and boundaries.','Remix');};
+$$('[data-sauce]').forEach(input=>input.oninput=()=>{const output=input.parentElement.querySelector('output');if(output)output.textContent=input.value;localStorage['sm_sauce_'+input.dataset.sauce]=input.value;});
+$$('[data-sauce]').forEach(input=>{const saved=localStorage['sm_sauce_'+input.dataset.sauce];if(saved!==null){input.value=saved;input.parentElement.querySelector('output').textContent=saved;}});
+$('#applySauce').onclick=()=>{const values=Object.fromEntries($$('[data-sauce]').map(input=>[input.dataset.sauce,+input.value]));const instruction=`Regenerate the same response using these 0–10 style levels: smooth talk/sauce ${values.sauce}, millennial humor ${values.humor}, flirtation ${values.flirt}, emotional depth ${values.depth}. Make each level visibly affect word choice, rhythm, humor, confidence, flirtation, and emotional expression. Keep facts, meaning, boundaries, and relationship context intact.`;refineReply('custom',instruction,'Sauce mix');};
 $('#speakReply').onclick=readReplyAloud;
 const emojiChoices=$('#emojiChoices');if(emojiChoices){emojiChoices.innerHTML=EMOJI_CHOICES.map(e=>'<button type="button" aria-label="Add '+e+'">'+e+'</button>').join('');emojiChoices.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{const reply=$('#replyText');reply.textContent=(reply.textContent.trimEnd()+' '+EMOJI_CHOICES[i]).trim();if(store.last)store.last.reply=reply.textContent;toast('Emoji added');});}
 $('#emojiToggle').onclick=()=>{const panel=$('#emojiPanel');panel.classList.toggle('hidden');$('#emojiToggle').setAttribute('aria-expanded',String(!panel.classList.contains('hidden')));};
